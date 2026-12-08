@@ -26,13 +26,20 @@
   .k-rejected, .k-incomplete, .k-conflict { background:#fff8c5; color:var(--warn); }
   .k-unknown_barcode { background:#eaeef2; color:#424a53; }
   .nowrap { white-space: nowrap; }
+  .top { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+  .btn { font: inherit; font-weight:600; padding:6px 14px; border:1px solid var(--line); border-radius:6px;
+         background:#f6f8fa; color:#1f2328; cursor:pointer; white-space:nowrap; }
+  .btn:hover { background:#eaeef2; }
   .filters a { margin-right: 4px; } .filters a.active { font-weight:700; text-decoration:none; color:#1f2328; }
   .st-ok{color:var(--ok)} .st-partial,.st-skipped{color:var(--warn)} .st-failed{color:var(--bad)}
   code { font: inherit; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
-<h1>Синхронизация остатков → Wildberries</h1>
+<div class="top">
+  <h1>Синхронизация остатков → Wildberries</h1>
+  <button type="button" class="btn" id="to-history">История ↓</button>
+</div>
 <div class="muted">Склад WB {{ warehouse_id }} · файл <code>{{ stocks_file }}</code> · проход каждые {{ interval_seconds }} с · уведомления: <b>{{ notifications }}</b></div>
 
 {% set kinds = {"failed": "WB не принял", "rejected": "Ошибка в строке файла", "overbooked": "Заказов больше, чем на полке", "incomplete": "Размер не посчитан", "unknown_barcode": "Нет на WB", "conflict": "Противоречие"} %}
@@ -82,7 +89,7 @@
   <div class="banner skipped">Проходов ещё не было.</div>
 {% endif %}
 
-<h2>История</h2>
+<h2 id="history">История</h2>
 <table>
   <colgroup><col style="width:56px"><col style="width:200px"><col style="width:215px"><col style="width:70px"><col style="width:95px"><col style="width:80px"><col style="width:95px"><col style="width:105px"><col></colgroup>
   <tr><th class="num">#</th><th>Начат</th><th>Статус</th><th class="num">Строк</th><th class="num">Обновлено</th><th class="num">Вычтено</th><th class="num">Ошибок WB</th><th class="num">Не отправл.</th><th>Сообщение</th></tr>
@@ -116,7 +123,12 @@
   document.querySelectorAll(".kind-filter").forEach(a => a.addEventListener("click", e => {
     e.preventDefault(); location.hash = a.dataset.kind; applyFilter(a.dataset.kind);
   }));
-  applyFilter(location.hash.slice(1));
+  // В адресе может быть что угодно (#history и т.п.) — фильтруем только по известным типам
+  const kinds = new Set([...document.querySelectorAll(".kind-filter")].map(a => a.dataset.kind));
+  const fromHash = location.hash.slice(1);
+  applyFilter(kinds.has(fromHash) ? fromHash : "");
+  document.getElementById("to-history").addEventListener("click", () =>
+    document.getElementById("history").scrollIntoView({ behavior: "smooth" }));
 </script>
 </body>
 </html>
