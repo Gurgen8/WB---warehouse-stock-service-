@@ -1,0 +1,13 @@
+services:
+  stock-sync:
+    build: .
+    env_file: .env
+    environment:
+      STOCKS_FILE: /app/exchange/stocks.csv
+      DATA_DIR: /app/data
+    volumes:
+      - ./exchange:/app/exchange:ro   # папка обмена со складской программой: только чтение
+      - ./data:/app/data              # история проходов и логи
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
