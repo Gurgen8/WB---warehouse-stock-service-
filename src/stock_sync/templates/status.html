@@ -16,9 +16,10 @@
   .card { border:1px solid var(--line); border-radius:8px; padding:12px; }
   .card b { display:block; font-size: 24px; font-variant-numeric: tabular-nums; }
   table { border-collapse: collapse; width: 100%; table-layout: fixed; }
-  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align: top; overflow-wrap:anywhere; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align: middle; overflow-wrap:anywhere; }
   th { font-weight:600; background:#f6f8fa; white-space: nowrap; }
-  th.num, td.num { text-align:right; font-variant-numeric: tabular-nums; }
+  /* Все колонки по левому краю — значение строго под началом своего заголовка */
+  th.num, td.num { text-align:left; font-variant-numeric: tabular-nums; }
   tr:hover td { background:#f6f8fa; }
   .badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; white-space:nowrap; }
   .k-failed, .k-overbooked { background:#ffebe9; color:var(--bad); }
@@ -27,7 +28,7 @@
   .nowrap { white-space: nowrap; }
   .filters a { margin-right: 4px; } .filters a.active { font-weight:700; text-decoration:none; color:#1f2328; }
   .st-ok{color:var(--ok)} .st-partial,.st-skipped{color:var(--warn)} .st-failed{color:var(--bad)}
-  code { font-size: 12px; word-break: break-all; }
+  code { font: inherit; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
