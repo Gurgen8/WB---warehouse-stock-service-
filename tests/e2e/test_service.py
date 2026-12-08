@@ -30,9 +30,11 @@ async def test_full_pass_and_status_page(settings, fake_wb, syncer):
 
     api = page(settings, syncer).get("/api/status").json()
     assert api["last_run"]["status"] == "partial"
-    assert {(i["kind"], i["barcode"]) for i in api["issues"]} == {("rejected", "222"), ("unknown_barcode", "444")}
+    # Битые строки файла — первыми, раньше «нет на WB»
+    assert [(i["kind"], i["barcode"]) for i in api["issues"]] == [("rejected", "222"), ("unknown_barcode", "444")]
     html = page(settings, syncer).get("/").text
     assert "Последний проход" in html and "444" in html
+    assert "Ошибка в строке файла: <b>1</b>" in html
 
 
 async def test_clean_pass_is_ok(settings, fake_wb, syncer):

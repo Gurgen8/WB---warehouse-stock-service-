@@ -45,10 +45,17 @@
 
   <h2>Что не прошло ({{ issues|length }})</h2>
   {% if issues %}
+  <p>
+    {% for kind, label in kinds.items() %}{% set n = issues|selectattr("kind", "equalto", kind)|list|length %}
+      {% if n %}<a href="#" class="kind-filter" data-kind="{{ kind }}">{{ label }}: <b>{{ n }}</b></a> · {% endif %}
+    {% endfor %}<a href="#" class="kind-filter" data-kind="">все</a>
+  </p>
+  {% endif %}
+  {% if issues %}
   <table>
     <tr><th>Тип</th><th>Строка</th><th>Баркод</th><th>chrtId</th><th>Остаток</th><th>Причина</th></tr>
     {% for i in issues %}
-    <tr><td>{{ kinds.get(i.kind, i.kind) }}</td><td class="num">{{ i.line or "" }}</td><td><code>{{ i.barcode }}</code></td>
+    <tr data-kind="{{ i.kind }}"><td>{{ kinds.get(i.kind, i.kind) }}</td><td class="num">{{ i.line or "" }}</td><td><code>{{ i.barcode }}</code></td>
         <td class="num">{{ i.chrt_id or "" }}</td><td class="num">{{ i.amount if i.amount is not none else "" }}</td><td>{{ i.reason }}</td></tr>
     {% endfor %}
   </table>
@@ -81,6 +88,14 @@
       banner.insertAdjacentHTML("afterbegin", "<b>⚠ Проходов давно не было — проверьте, что сервис запущен.</b><br>");
     }
   }
+  // Фильтр таблицы «Что не прошло» по типу. Выбор живёт в адресе (#kind), чтобы пережить автообновление.
+  function applyFilter(kind) {
+    document.querySelectorAll("tr[data-kind]").forEach(tr => { tr.style.display = !kind || tr.dataset.kind === kind ? "" : "none"; });
+  }
+  document.querySelectorAll(".kind-filter").forEach(a => a.addEventListener("click", e => {
+    e.preventDefault(); location.hash = a.dataset.kind; applyFilter(a.dataset.kind);
+  }));
+  applyFilter(location.hash.slice(1));
 </script>
 </body>
 </html>
