@@ -3,6 +3,7 @@
 Без сети и без IO, поэтому покрывается быстрыми unit-тестами.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from stock_sync.catalog import Catalog
@@ -11,7 +12,7 @@ from stock_sync.wb_client import StockItem
 
 @dataclass(frozen=True)
 class Issue:
-    kind: str  # rejected | unknown_barcode | incomplete | failed
+    kind: str  # rejected | unknown_barcode | incomplete | overbooked | failed
     barcode: str
     reason: str
     chrt_id: int | None = None
@@ -64,3 +65,30 @@ def build_plan(stocks: dict[str, int], catalog: Catalog, rejected_barcodes: set[
         plan.items.append(StockItem(chrt_id, sum(amounts.values())))
     plan.items.sort(key=lambda i: i.chrt_id)
     return plan
+
+
+def subtract_reserved(plan: Plan, reserved: Mapping[int, int], catalog: Catalog) -> int:
+    """Вычитает из остатков размеров штуки в несобранных заказах. Возвращает, сколько штук вычтено.
+
+    Если заказов больше, чем на полке, отправляем 0 и показываем это: значит, товар уже продан
+    с перебором и заказчику надо разобраться (недостача или заказ не по тому складу).
+    """
+    total = 0
+    items: list[StockItem] = []
+    for item in plan.items:
+        r = reserved.get(item.chrt_id, 0)
+        if r > item.amount:
+            barcodes = ", ".join(catalog.chrt_to_barcodes.get(item.chrt_id, [])) or "?"
+            plan.issues.append(
+                Issue(
+                    "overbooked",
+                    barcodes,
+                    f"на полке {item.amount}, в несобранных заказах {r} — на WB отправлен 0",
+                    chrt_id=item.chrt_id,
+                    amount=str(item.amount),
+                )
+            )
+        total += min(r, item.amount)
+        items.append(StockItem(item.chrt_id, max(0, item.amount - r)))
+    plan.items = items
+    return total

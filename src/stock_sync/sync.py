@@ -8,7 +8,8 @@ from pathlib import Path
 from stock_sync.catalog import Catalog, CatalogCache
 from stock_sync.config import Settings
 from stock_sync.csv_parser import StocksFileError, parse_stocks
-from stock_sync.planner import Issue, Plan, build_plan
+from stock_sync.planner import Issue, Plan, build_plan, subtract_reserved
+from stock_sync.reservations import fetch_reserved
 from stock_sync.storage import RunResult, Store
 from stock_sync.wb_client import StockItem, WbClient, WbRequestError, WbUnavailableError
 
@@ -112,6 +113,8 @@ async def run_pass(settings: Settings, client: WbClient, catalog_cache: CatalogC
         log.exception("Проход завершился ошибкой")
         result.status = "failed"
         result.message = f"{type(e).__name__}: {e}"
+        if isinstance(e, WbRequestError) and e.status in (401, 403):
+            result.message += " (проверьте токен)"
     finally:
         store.finish_run(run_id, result)
     log.info(
@@ -158,6 +161,11 @@ async def _run(settings: Settings, client: WbClient, catalog_cache: CatalogCache
     result.file_rows = parsed.total_rows
     catalog = await catalog_cache.get(client)
     plan = build_plan(parsed.stocks, catalog, {r.barcode for r in parsed.rejected})
+    if settings.subtract_unshipped_orders:
+        # Не получилось узнать заказы — проход падает, а не отправляет остаток с полки:
+        # иначе вернём в продажу уже проданное. Устаревший остаток на WB безопаснее.
+        reserved = await fetch_reserved(client, settings.wb_warehouse_id, settings.orders_lookback_days)
+        result.reserved = subtract_reserved(plan, reserved, catalog)
     plan.issues[:0] = [
         Issue("rejected", r.barcode, r.reason, amount=r.raw_amount, line=r.line) for r in parsed.rejected
     ]

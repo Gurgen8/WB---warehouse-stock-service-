@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS runs (
     planned     INTEGER NOT NULL DEFAULT 0,
     updated     INTEGER NOT NULL DEFAULT 0,
     failed      INTEGER NOT NULL DEFAULT 0,
-    skipped     INTEGER NOT NULL DEFAULT 0
+    skipped     INTEGER NOT NULL DEFAULT 0,
+    reserved    INTEGER NOT NULL DEFAULT 0  -- вычтено под несобранные заказы
 );
 CREATE TABLE IF NOT EXISTS run_issues (
     run_id  INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -48,6 +49,7 @@ class RunResult:
     updated: int = 0
     failed: int = 0
     skipped: int = 0
+    reserved: int = 0
     issues: list[Issue] = field(default_factory=list)
     # Текст проблемы с файлом выгрузки (нет / пустой / неверный формат), иначе None
     file_problem: str | None = None
@@ -59,6 +61,14 @@ class Store:
         self._path = path
         with self._conn() as c:
             c.executescript(SCHEMA)
+            self._migrate(c)
+
+    @staticmethod
+    def _migrate(c: sqlite3.Connection) -> None:
+        # Базы, созданные до появления колонки: CREATE TABLE IF NOT EXISTS её не добавит.
+        columns = {row["name"] for row in c.execute("PRAGMA table_info(runs)")}
+        if "reserved" not in columns:
+            c.execute("ALTER TABLE runs ADD COLUMN reserved INTEGER NOT NULL DEFAULT 0")
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._path)
@@ -76,8 +86,19 @@ class Store:
         with self._conn() as c:
             c.execute(
                 """UPDATE runs SET finished_at=?, status=?, message=?, file_rows=?, planned=?,
-                   updated=?, failed=?, skipped=? WHERE id=?""",
-                (now_iso(), r.status, r.message, r.file_rows, r.planned, r.updated, r.failed, r.skipped, run_id),
+                   updated=?, failed=?, skipped=?, reserved=? WHERE id=?""",
+                (
+                    now_iso(),
+                    r.status,
+                    r.message,
+                    r.file_rows,
+                    r.planned,
+                    r.updated,
+                    r.failed,
+                    r.skipped,
+                    r.reserved,
+                    run_id,
+                ),
             )
             c.executemany(
                 """INSERT INTO run_issues(run_id, kind, barcode, chrt_id, amount, line, reason)
@@ -109,8 +130,8 @@ class Store:
             rows = c.execute(
                 # По важности: сначала то, что WB отверг, потом битые строки файла, потом остальное
                 """SELECT * FROM run_issues WHERE run_id=?
-                   ORDER BY CASE kind WHEN 'failed' THEN 0 WHEN 'rejected' THEN 1
-                                      WHEN 'incomplete' THEN 2 WHEN 'unknown_barcode' THEN 3 ELSE 4 END,
+                   ORDER BY CASE kind WHEN 'failed' THEN 0 WHEN 'rejected' THEN 1 WHEN 'overbooked' THEN 2
+                                      WHEN 'incomplete' THEN 3 WHEN 'unknown_barcode' THEN 4 ELSE 5 END,
                             line, barcode""",
                 (run_id,),
             ).fetchall()

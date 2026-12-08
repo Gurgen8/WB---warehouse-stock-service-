@@ -25,6 +25,8 @@ class FakeWb:
     scripted: deque = field(default_factory=deque)  # (status, headers, body) для ближайших ответов
     requests: list[httpx.Request] = field(default_factory=list)
     page_size_seen: list[int] = field(default_factory=list)
+    # Сборочные задания: (id, chrtId, supplierStatus, warehouseId)
+    orders: list[tuple[int, int, str, int]] = field(default_factory=list)
 
     @property
     def transport(self) -> httpx.MockTransport:
@@ -46,6 +48,13 @@ class FakeWb:
             return self._put_stocks(request)
         if request.method == "POST" and path == "/content/v2/get/cards/list":
             return self._cards(request)
+        if request.method == "GET" and path == "/api/v3/orders":
+            orders = [{"id": i, "chrtId": c, "warehouseId": w} for i, c, _, w in self.orders]
+            return httpx.Response(200, json={"orders": orders, "next": 0})
+        if request.method == "POST" and path == "/api/v3/orders/status":
+            ids = set(json.loads(request.content)["orders"])
+            st = [{"id": i, "supplierStatus": s} for i, _, s, _ in self.orders if i in ids]
+            return httpx.Response(200, json={"orders": st})
         if request.method == "GET" and path == "/api/v3/warehouses":
             return httpx.Response(200, json=[{"id": WAREHOUSE_ID, "name": "Основной склад"}])
         return httpx.Response(404, json={"title": "Not Found"})

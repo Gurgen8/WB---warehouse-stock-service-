@@ -123,6 +123,34 @@ class WbClient:
     async def list_warehouses(self) -> list[dict]:
         return await self._request("GET", f"{self._s.wb_marketplace_url}/api/v3/warehouses")
 
+    async def list_orders(self, date_from: int, page_size: int = 1000) -> list[dict]:
+        """Сборочные задания FBS за период (GET /api/v3/orders), постранично по next. Только чтение."""
+        orders: list[dict] = []
+        next_id = 0
+        while True:
+            data = await self._request(
+                "GET",
+                f"{self._s.wb_marketplace_url}/api/v3/orders?limit={page_size}&next={next_id}&dateFrom={date_from}",
+            )
+            page = data.get("orders") or []
+            orders += page
+            if len(page) < page_size or not data.get("next"):
+                return orders
+            next_id = data["next"]
+
+    async def order_statuses(self, order_ids: list[int]) -> dict[int, str]:
+        """id -> supplierStatus (POST /api/v3/orders/status, до 1000 id за запрос). Только чтение."""
+        statuses: dict[int, str] = {}
+        for start in range(0, len(order_ids), 1000):
+            data = await self._request(
+                "POST",
+                f"{self._s.wb_marketplace_url}/api/v3/orders/status",
+                json={"orders": order_ids[start : start + 1000]},
+            )
+            for o in data.get("orders") or []:
+                statuses[o["id"]] = o.get("supplierStatus")
+        return statuses
+
     async def iter_cards(self, page_size: int = 100):
         """Все карточки продавца, постранично по курсору (POST /content/v2/get/cards/list)."""
         cursor: dict[str, Any] = {"limit": page_size}

@@ -18,7 +18,8 @@ from stock_sync.catalog import CatalogCache
 from stock_sync.config import Settings
 from stock_sync.csv_parser import parse_stocks
 from stock_sync.logging_setup import setup_logging
-from stock_sync.planner import build_plan
+from stock_sync.planner import build_plan, subtract_reserved
+from stock_sync.reservations import fetch_reserved
 from stock_sync.service import Syncer, create_app
 from stock_sync.storage import Store
 from stock_sync.wb_client import WbClient, WbError
@@ -71,6 +72,11 @@ async def cmd_check(settings: Settings) -> int:
         return 1
     parsed = parse_stocks(settings.stocks_file.read_bytes())
     plan = build_plan(parsed.stocks, catalog, {r.barcode for r in parsed.rejected})
+    if settings.subtract_unshipped_orders:
+        async with WbClient(settings) as client:
+            reserved = await fetch_reserved(client, settings.wb_warehouse_id, settings.orders_lookback_days)
+        total = subtract_reserved(plan, reserved, catalog)
+        print(f"[ok] несобранные заказы: {sum(reserved.values())} шт. по {len(reserved)} размерам, вычтено {total}")
     print(
         f"[ok] файл: {parsed.total_rows} строк, к отправке {len(plan.items)} размеров, "
         f"отклонено строк {len(parsed.rejected)}, прочих замечаний {len(plan.issues)}"

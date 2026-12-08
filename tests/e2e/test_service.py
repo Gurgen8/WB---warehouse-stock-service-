@@ -156,3 +156,27 @@ async def test_file_constantly_rewritten_alerts_instead_of_silently_skipping(set
     assert len(notifier.sent) == 1 and "ещё пишется" in notifier.sent[0]
     assert pings == []  # мониторинг тоже должен заметить
     assert fake_wb.requests == []
+
+
+async def test_unshipped_orders_subtracted_from_shelf_stock(settings, fake_wb, syncer):
+    # Ответ заказчика: в выгрузке — что на полке; несобранные заказы ещё там, но уже проданы
+    fake_wb.sizes = {1: ["111"], 2: ["222"]}
+    fake_wb.orders = [(10, 1, "new", 615903), (11, 1, "confirm", 615903), (12, 1, "complete", 615903)]
+    write_csv(settings.stocks_file, [("111", "5"), ("222", "3")])
+    result = await syncer.run_once()
+    assert fake_wb.stocks == {1: 3, 2: 3}
+    assert result.reserved == 2
+    assert page(settings, syncer).get("/api/status").json()["last_run"]["reserved"] == 2
+
+
+async def test_orders_unavailable_fails_pass_without_sending_shelf_stock(settings, fake_wb, syncer):
+    # Не знаем заказы — не отправляем остаток с полки (вернули бы в продажу проданное)
+    fake_wb.sizes = {1: ["111"]}
+    fake_wb.stocks = {1: 2}
+    write_csv(settings.stocks_file, [("111", "5")])
+    await syncer.catalog_cache.get(syncer.client)
+    fake_wb.scripted.extend([(503, {}, {})] * 3)  # GET /api/v3/orders исчерпывает попытки
+    result = await syncer.run_once()
+    assert result.status == "failed"
+    assert fake_wb.put_calls() == []
+    assert fake_wb.stocks == {1: 2}

@@ -59,3 +59,36 @@ def test_read_stable_refuses_fresh_file(tmp_path):
     old = time.time() - 120
     os.utime(f, (old, old))
     assert read_stable(f, stable_seconds=60) == b"x"
+
+
+def test_subtract_reserved_orders():
+    from stock_sync.planner import Plan, subtract_reserved
+
+    plan = Plan(items=[StockItem(1, 10), StockItem(2, 1), StockItem(3, 5)])
+    total = subtract_reserved(plan, {1: 3, 2: 2}, CATALOG)
+    # 10-3=7; на полке 1, заказов 2 → 0 и предупреждение; без заказов — как есть
+    assert plan.items == [StockItem(1, 7), StockItem(2, 0), StockItem(3, 5)]
+    assert total == 3 + 1
+    assert [(i.kind, i.chrt_id) for i in plan.issues] == [("overbooked", 2)]
+    assert plan.issues[0].barcode == "222, 223"
+
+
+def test_store_migrates_old_database(tmp_path):
+    import sqlite3
+
+    from stock_sync.storage import RunResult, Store
+
+    db = tmp_path / "old.sqlite3"
+    with sqlite3.connect(db) as c:  # схема до появления колонки reserved
+        c.execute(
+            "CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT NOT NULL, finished_at TEXT,"
+            " status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', file_rows INTEGER NOT NULL DEFAULT 0,"
+            " planned INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0,"
+            " failed INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0)"
+        )
+        c.execute("INSERT INTO runs(started_at, status) VALUES ('2026-12-08T00:00:00+00:00', 'ok')")
+    store = Store(db)
+    run_id = store.start_run()
+    store.finish_run(run_id, RunResult(status="ok", reserved=7))
+    assert store.last_finished_run()["reserved"] == 7
+    assert store.recent_runs()[-1]["reserved"] == 0  # старая запись получила значение по умолчанию
