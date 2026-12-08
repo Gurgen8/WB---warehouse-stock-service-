@@ -1,0 +1,92 @@
+"""Сборка сервиса: планировщик проходов и страница статуса в одном процессе."""
+
+import asyncio
+import contextlib
+import logging
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+
+from stock_sync.catalog import CatalogCache
+from stock_sync.config import Settings
+from stock_sync.storage import RunResult, Store
+from stock_sync.sync import run_pass
+from stock_sync.wb_client import WbClient
+
+log = logging.getLogger(__name__)
+templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+
+class Syncer:
+    """Держит клиент WB и кеш каталога между проходами. Проходы никогда не пересекаются."""
+
+    def __init__(self, settings: Settings, store: Store, client: WbClient | None = None):
+        self.settings = settings
+        self.store = store
+        self.client = client or WbClient(settings)
+        self.catalog_cache = CatalogCache(settings.catalog_ttl_seconds)
+        self._lock = asyncio.Lock()
+
+    async def run_once(self) -> RunResult:
+        async with self._lock:
+            return await run_pass(self.settings, self.client, self.catalog_cache, self.store)
+
+    async def run_forever(self) -> None:
+        interval = self.settings.sync_interval_seconds
+        while True:
+            started = time.monotonic()
+            await self.run_once()
+            # Ритм «раз в минуту» от начала прохода. Если проход шёл дольше минуты,
+            # следующий начинается сразу, а не накапливается в очередь.
+            await asyncio.sleep(max(0.0, interval - (time.monotonic() - started)))
+
+
+def create_app(settings: Settings, syncer: Syncer | None = None, *, schedule: bool = True) -> FastAPI:
+    store = syncer.store if syncer else Store(settings.db_path)
+    syncer = syncer or Syncer(settings, store)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        store.mark_interrupted()
+        task = asyncio.create_task(syncer.run_forever()) if schedule else None
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            await syncer.client.__aexit__()
+
+    app = FastAPI(title="WB stock sync", lifespan=lifespan)
+
+    def status_payload() -> dict:
+        last = store.last_finished_run()
+        return {
+            "warehouse_id": settings.wb_warehouse_id,
+            "stocks_file": str(settings.stocks_file),
+            "missing_file_policy": settings.missing_file_policy.value,
+            "interval_seconds": settings.sync_interval_seconds,
+            "last_run": last,
+            "issues": store.issues(last["id"]) if last else [],
+            "recent_runs": store.recent_runs(),
+        }
+
+    @app.get("/", response_class=HTMLResponse)
+    async def status_page(request: Request):
+        return templates.TemplateResponse(request, "status.html", status_payload())
+
+    @app.get("/api/status")
+    async def status_api() -> dict:
+        return status_payload()
+
+    @app.get("/health")
+    async def health() -> dict:
+        last = store.last_finished_run()
+        return {"ok": True, "last_run_status": last["status"] if last else None}
+
+    return app

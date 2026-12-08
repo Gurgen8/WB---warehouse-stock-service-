@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="15">
+<title>Остатки WB — статус</title>
+<style>
+  :root { --ok:#1a7f37; --warn:#9a6700; --bad:#cf222e; --muted:#6e7781; --line:#d0d7de; }
+  body { font: 14px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; margin: 24px auto; max-width: 1100px; padding: 0 16px; color:#1f2328; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 28px 0 8px; }
+  .muted { color: var(--muted); }
+  .banner { padding: 12px 16px; border-radius: 8px; margin: 16px 0; border: 1px solid var(--line); }
+  .banner.ok { background:#dafbe1; border-color:#aceebb; } .banner.partial, .banner.skipped { background:#fff8c5; border-color:#eed888; }
+  .banner.failed, .banner.stale { background:#ffebe9; border-color:#ffcecb; }
+  .cards { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px,1fr)); gap: 12px; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:12px; }
+  .card b { display:block; font-size: 24px; font-variant-numeric: tabular-nums; }
+  table { border-collapse: collapse; width: 100%; } th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align: top; }
+  th { font-weight:600; background:#f6f8fa; } td.num { font-variant-numeric: tabular-nums; text-align:right; }
+  .st-ok{color:var(--ok)} .st-partial,.st-skipped{color:var(--warn)} .st-failed{color:var(--bad)}
+  code { font-size: 12px; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>Синхронизация остатков → Wildberries</h1>
+<div class="muted">Склад WB {{ warehouse_id }} · файл <code>{{ stocks_file }}</code> · проход каждые {{ interval_seconds }} с · нет файла: <b>{{ missing_file_policy }}</b></div>
+
+{% set kinds = {"failed": "WB не принял", "rejected": "Ошибка в строке файла", "unknown_barcode": "Нет на WB", "conflict": "Противоречие"} %}
+{% set statuses = {"ok": "всё обновлено", "partial": "обновлено с замечаниями", "failed": "ошибка", "skipped": "пропущен", "running": "идёт"} %}
+
+{% if last_run %}
+  <div class="banner {{ last_run.status }}" id="banner" data-finished="{{ last_run.finished_at }}">
+    <b>Последний проход #{{ last_run.id }}: {{ statuses.get(last_run.status, last_run.status) }}</b>,
+    завершён <span class="ts" data-ts="{{ last_run.finished_at }}">{{ last_run.finished_at }}</span>
+    <span id="age" class="muted"></span>
+    {% if last_run.message %}<div>{{ last_run.message }}</div>{% endif %}
+  </div>
+  <div class="cards">
+    <div class="card"><span class="muted">Строк в файле</span><b>{{ last_run.file_rows }}</b></div>
+    <div class="card"><span class="muted">Отправлено размеров</span><b>{{ last_run.planned }}</b></div>
+    <div class="card"><span class="muted">Обновлено на WB</span><b class="st-ok">{{ last_run.updated }}</b></div>
+    <div class="card"><span class="muted">WB не принял</span><b class="{{ 'st-failed' if last_run.failed else '' }}">{{ last_run.failed }}</b></div>
+    <div class="card"><span class="muted">Не отправлено (данные)</span><b class="{{ 'st-partial' if last_run.skipped else '' }}">{{ last_run.skipped }}</b></div>
+  </div>
+
+  <h2>Что не прошло ({{ issues|length }})</h2>
+  {% if issues %}
+  <table>
+    <tr><th>Тип</th><th>Строка</th><th>Баркод</th><th>chrtId</th><th>Остаток</th><th>Причина</th></tr>
+    {% for i in issues %}
+    <tr><td>{{ kinds.get(i.kind, i.kind) }}</td><td class="num">{{ i.line or "" }}</td><td><code>{{ i.barcode }}</code></td>
+        <td class="num">{{ i.chrt_id or "" }}</td><td class="num">{{ i.amount if i.amount is not none else "" }}</td><td>{{ i.reason }}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted">Всё прошло.</p>{% endif %}
+{% else %}
+  <div class="banner skipped">Проходов ещё не было.</div>
+{% endif %}
+
+<h2>История</h2>
+<table>
+  <tr><th>#</th><th>Начат</th><th>Статус</th><th class="num">Строк</th><th class="num">Обновлено</th><th class="num">Ошибок WB</th><th class="num">Не отправлено</th><th>Сообщение</th></tr>
+  {% for r in recent_runs %}
+  <tr><td>{{ r.id }}</td><td class="ts" data-ts="{{ r.started_at }}">{{ r.started_at }}</td>
+      <td class="st-{{ r.status }}">{{ statuses.get(r.status, r.status) }}</td>
+      <td class="num">{{ r.file_rows }}</td><td class="num">{{ r.updated }}</td><td class="num">{{ r.failed }}</td><td class="num">{{ r.skipped }}</td>
+      <td>{{ r.message }}</td></tr>
+  {% endfor %}
+</table>
+
+<script>
+  const fmt = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", dateStyle: "short", timeStyle: "medium" });
+  document.querySelectorAll("[data-ts]").forEach(el => { if (el.dataset.ts) el.textContent = fmt.format(new Date(el.dataset.ts)) + " МСК"; });
+  const banner = document.getElementById("banner");
+  if (banner && banner.dataset.finished) {
+    const ageSec = Math.round((Date.now() - new Date(banner.dataset.finished)) / 1000);
+    document.getElementById("age").textContent = `(${ageSec} с назад)`;
+    // Проход раз в {{ interval_seconds }} с: если давно не было, сервис, скорее всего, стоит.
+    if (ageSec > 3 * {{ interval_seconds }} + 60) {
+      banner.className = "banner stale";
+      banner.insertAdjacentHTML("afterbegin", "<b>⚠ Проходов давно не было — проверьте, что сервис запущен.</b><br>");
+    }
+  }
+</script>
+</body>
+</html>
