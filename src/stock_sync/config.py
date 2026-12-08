@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
     alert_repeat_minutes: int = Field(default=60, ge=1)
+    # Сколько неудачных проходов подряд (WB недоступен, токен) — повод для тревоги.
+    # Один сбой не тревожим: следующий проход через минуту, скорее всего, пройдёт.
+    alert_after_failed_passes: int = Field(default=3, ge=1)
+    # Внешний мониторинг «сервис жив» (например, https://hc-ping.com/<uuid>). Пинг после каждого
+    # рабочего прохода; если пинги пропали — мониторинг сам сообщит. Это единственный способ узнать,
+    # что процесс умер: мёртвый процесс сам ничего не отправит.
+    heartbeat_url: SecretStr | None = None
     # Пачка для PUT остатков. WB принимает до 1000 позиций за запрос.
     batch_size: int = Field(default=1000, ge=1, le=1000)
     # Повторы только для временных ошибок (429, 5xx, сеть).

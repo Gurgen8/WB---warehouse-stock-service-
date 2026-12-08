@@ -84,7 +84,7 @@ async def test_alert_not_repeated_every_minute_and_recovery_announced(settings, 
     assert len(notifier.sent) == 1  # второй проход через минуту — без повтора
     write_csv(settings.stocks_file, [("111", "5")])
     await syncer.run_once()
-    assert len(notifier.sent) == 2 and "снова в порядке" in notifier.sent[1]
+    assert len(notifier.sent) == 2 and "в порядке" in notifier.sent[1]
     assert fake_wb.stocks == {1: 5}
 
 
@@ -97,3 +97,44 @@ async def test_wrong_token_fails_pass_with_hint(settings, fake_wb, syncer):
     result = await syncer.run_once()
     assert result.status == "failed"
     assert "проверьте токен" in result.message
+
+
+async def test_wb_failures_alert_only_after_three_in_row(settings, fake_wb, syncer, notifier):
+    # «Как я узнаю, что сервис встал?» — уровень 1: сервис жив, но WB не принимает
+    fake_wb.sizes = {1: ["111"]}
+    write_csv(settings.stocks_file, [("111", "5")])
+    await syncer.catalog_cache.get(syncer.client)
+    for _ in range(3):
+        fake_wb.scripted.append((401, {}, {"title": "unauthorized"}))
+        await syncer.run_once()
+    assert len(notifier.sent) == 1 and "3 проходов подряд" in notifier.sent[0]
+    await syncer.run_once()  # WB снова в порядке
+    assert "снова всё в порядке" in notifier.sent[-1].lower()
+
+
+async def test_heartbeat_only_after_working_pass(settings, fake_wb, syncer):
+    pings: list[int] = []
+
+    class CountingHeartbeat:
+        async def ping(self):
+            pings.append(1)
+
+    syncer.heartbeat = CountingHeartbeat()
+    fake_wb.sizes = {1: ["111"]}
+    await syncer.run_once()  # нет файла — не рабочий проход
+    assert pings == []
+    write_csv(settings.stocks_file, [("111", "5")])
+    await syncer.run_once()
+    assert pings == [1]
+
+
+async def test_health_503_when_no_passes_for_long(settings, fake_wb, syncer):
+    # Уровень 2: планировщик завис — /health отвечает 503, Docker/мониторинг это видят
+    fake_wb.sizes = {1: ["111"]}
+    write_csv(settings.stocks_file, [("111", "5")])
+    await syncer.run_once()
+    app = page(settings, syncer)
+    assert app.get("/health").status_code == 200
+    settings.sync_interval_seconds = -1000  # «прошло» больше трёх интервалов
+    resp = app.get("/health")
+    assert resp.status_code == 503 and resp.json()["ok"] is False
