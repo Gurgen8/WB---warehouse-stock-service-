@@ -97,7 +97,11 @@ def main() -> int:
     try:
         settings = Settings()
     except ValidationError as e:
-        print(f"Ошибка конфигурации (.env):\n{e}", file=sys.stderr)
+        print(
+            "Ошибка конфигурации. Скопируйте .env.example в .env и заполните WB_TOKEN и WB_WAREHOUSE_ID.\n"
+            f"Подробности:\n{e}",
+            file=sys.stderr,
+        )
         return 2
     setup_logging(settings.log_path, settings.log_level)
 
