@@ -138,3 +138,21 @@ async def test_health_503_when_no_passes_for_long(settings, fake_wb, syncer):
     settings.sync_interval_seconds = -1000  # «прошло» больше трёх интервалов
     resp = app.get("/health")
     assert resp.status_code == 503 and resp.json()["ok"] is False
+
+
+async def test_file_constantly_rewritten_alerts_instead_of_silently_skipping(settings, fake_wb, syncer, notifier):
+    # Найдено на самопроверке: файл «всё время пишется» — проходы тихо пропускались, тревоги не было
+    settings.file_stable_seconds = 3600  # любой свежий файл считается «ещё пишется»
+    pings: list[int] = []
+
+    class CountingHeartbeat:
+        async def ping(self):
+            pings.append(1)
+
+    syncer.heartbeat = CountingHeartbeat()
+    write_csv(settings.stocks_file, [("111", "5")])
+    for _ in range(3):
+        assert (await syncer.run_once()).status == "skipped"
+    assert len(notifier.sent) == 1 and "ещё пишется" in notifier.sent[0]
+    assert pings == []  # мониторинг тоже должен заметить
+    assert fake_wb.requests == []

@@ -9,5 +9,5 @@ services:
       - ./exchange:/app/exchange:ro   # папка обмена со складской программой: только чтение
       - ./data:/app/data              # история проходов и логи
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"   # страница без пароля: наружу не публикуем, доступ через VPN/SSH-туннель/reverse proxy
     restart: unless-stopped

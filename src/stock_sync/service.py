@@ -36,14 +36,24 @@ class Syncer:
         self.alerts = Alerts(notifier or make_notifier(settings), settings.alert_repeat_minutes * 60)
         self.heartbeat = Heartbeat(settings.heartbeat_url.get_secret_value() if settings.heartbeat_url else None)
         self.failed_in_row = 0
+        self.skipped_in_row = 0
         self._lock = asyncio.Lock()
 
     async def run_once(self) -> RunResult:
         async with self._lock:
             result = await run_pass(self.settings, self.client, self.catalog_cache, self.store)
-            if result.status == "skipped":  # «файл ещё пишется» — не повод ни тревожить, ни отбой давать
-                await self.heartbeat.ping()
-                return result
+            if result.status == "skipped":
+                # Один пропуск («файл ещё пишется») — норма. Но если файл «пишется» постоянно
+                # (перезаписывается каждые секунды, время файла в будущем), остатки тихо перестают
+                # обновляться — это такая же поломка, как ошибка прохода.
+                self.skipped_in_row += 1
+                if self.skipped_in_row >= self.settings.alert_after_failed_passes:
+                    await self.alerts.update(
+                        f"{self.skipped_in_row} проходов подряд файл выгрузки «ещё пишется», остатки не обновляются. "
+                        f"Последнее: {result.message}"
+                    )
+                return result  # heartbeat только после рабочего прохода
+            self.skipped_in_row = 0
             await self.alerts.update(self._problem(result))
             if result.status != "failed":
                 await self.heartbeat.ping()
