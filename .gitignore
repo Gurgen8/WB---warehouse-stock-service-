@@ -1,0 +1,13 @@
+# секреты
+.env
+.env.*
+!.env.example
+# локальные данные
+data/
+exchange/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.claude/settings.local.json
