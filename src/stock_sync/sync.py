@@ -150,7 +150,7 @@ async def _run(settings: Settings, client: WbClient, catalog_cache: CatalogCache
     else:
         result.file_rows = parsed.total_rows
         catalog = await catalog_cache.get(client)
-        plan = build_plan(parsed.stocks, catalog)
+        plan = build_plan(parsed.stocks, catalog, {r.barcode for r in parsed.rejected})
         plan.issues[:0] = [
             Issue("rejected", r.barcode, r.reason, amount=r.raw_amount, line=r.line) for r in parsed.rejected
         ]

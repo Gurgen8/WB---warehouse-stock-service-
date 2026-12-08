@@ -70,7 +70,7 @@ async def cmd_check(settings: Settings) -> int:
         print(f"[!!] файла {settings.stocks_file} нет")
         return 1
     parsed = parse_stocks(settings.stocks_file.read_bytes())
-    plan = build_plan(parsed.stocks, catalog)
+    plan = build_plan(parsed.stocks, catalog, {r.barcode for r in parsed.rejected})
     print(
         f"[ok] файл: {parsed.total_rows} строк, к отправке {len(plan.items)} размеров, "
         f"отклонено строк {len(parsed.rejected)}, прочих замечаний {len(plan.issues)}"

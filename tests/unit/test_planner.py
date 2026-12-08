@@ -28,15 +28,27 @@ def test_unknown_barcode_is_reported_not_sent():
     assert [(i.kind, i.barcode) for i in plan.issues] == [("unknown_barcode", "999")]
 
 
-def test_two_barcodes_same_size_same_amount_sent_once():
-    plan = build_plan({"222": 4, "223": 4}, CATALOG)
-    assert plan.items == [StockItem(2, 4)]
+def test_two_barcodes_same_size_are_summed():
+    # Ответ заказчика: один товар, лежат вместе — складываем
+    assert build_plan({"222": 4, "223": 9}, CATALOG).items == [StockItem(2, 13)]
 
 
-def test_two_barcodes_same_size_different_amount_is_conflict():
-    plan = build_plan({"222": 4, "223": 9}, CATALOG)
+def test_equal_amounts_are_summed_too_not_deduplicated():
+    assert build_plan({"222": 4, "223": 4}, CATALOG).items == [StockItem(2, 8)]
+
+
+def test_second_barcode_absent_from_file_sends_present_one():
+    assert build_plan({"222": 4}, CATALOG).items == [StockItem(2, 4)]
+
+
+def test_size_with_broken_barcode_row_is_not_sent():
+    plan = build_plan({"222": 4}, CATALOG, rejected_barcodes={"223"})
     assert plan.items == []
-    assert {(i.kind, i.barcode, i.chrt_id) for i in plan.issues} == {("conflict", "222", 2), ("conflict", "223", 2)}
+    assert [(i.kind, i.barcode, i.chrt_id) for i in plan.issues] == [("incomplete", "222", 2)]
+
+
+def test_broken_row_of_other_size_does_not_block():
+    assert build_plan({"111": 5}, CATALOG, rejected_barcodes={"223"}).items == [StockItem(1, 5)]
 
 
 def test_zero_all_covers_every_size_once():

@@ -108,7 +108,8 @@ class Store:
                 # По важности: сначала то, что WB отверг, потом битые строки файла, потом остальное
                 """SELECT * FROM run_issues WHERE run_id=?
                    ORDER BY CASE kind WHEN 'failed' THEN 0 WHEN 'rejected' THEN 1
-                                      WHEN 'unknown_barcode' THEN 2 ELSE 3 END, line, barcode""",
+                                      WHEN 'incomplete' THEN 2 WHEN 'unknown_barcode' THEN 3 ELSE 4 END,
+                            line, barcode""",
                 (run_id,),
             ).fetchall()
             return [dict(r) for r in rows]

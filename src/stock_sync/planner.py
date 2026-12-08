@@ -11,7 +11,7 @@ from stock_sync.wb_client import StockItem
 
 @dataclass(frozen=True)
 class Issue:
-    kind: str  # rejected | unknown_barcode | conflict | failed
+    kind: str  # rejected | unknown_barcode | incomplete | failed
     barcode: str
     reason: str
     chrt_id: int | None = None
@@ -25,7 +25,15 @@ class Plan:
     issues: list[Issue] = field(default_factory=list)
 
 
-def build_plan(stocks: dict[str, int], catalog: Catalog) -> Plan:
+def build_plan(stocks: dict[str, int], catalog: Catalog, rejected_barcodes: set[str] | None = None) -> Plan:
+    """Остаток размера = сумма остатков всех его баркодов из выгрузки.
+
+    Ответ заказчика (08.12): несколько баркодов одного размера — один и тот же товар,
+    лежат на складе вместе, поэтому остатки складываются.
+    rejected_barcodes — баркоды с битыми строками в файле: если такой есть у размера,
+    сумму не посчитать, и размер не отправляется.
+    """
+    rejected_barcodes = rejected_barcodes or set()
     plan = Plan()
     by_chrt: dict[int, dict[str, int]] = {}
 
@@ -37,22 +45,23 @@ def build_plan(stocks: dict[str, int], catalog: Catalog) -> Plan:
         by_chrt.setdefault(chrt_id, {})[barcode] = amount
 
     for chrt_id, amounts in by_chrt.items():
-        distinct = set(amounts.values())
-        if len(distinct) == 1:
-            plan.items.append(StockItem(chrt_id, distinct.pop()))
-            continue
-        # У размера несколько баркодов, и в выгрузке у них разные остатки.
-        # Сумма или один из них — решает заказчик (вопрос задан). Пока не трогаем.
-        for barcode, amount in amounts.items():
-            plan.issues.append(
-                Issue(
-                    "conflict",
-                    barcode,
-                    "у размера несколько баркодов с разными остатками",
-                    chrt_id=chrt_id,
-                    amount=str(amount),
+        broken = [b for b in catalog.chrt_to_barcodes.get(chrt_id, []) if b in rejected_barcodes]
+        if broken:
+            # Неизвестна часть суммы. Отправить только известную — занизить остаток наугад.
+            for barcode, amount in amounts.items():
+                plan.issues.append(
+                    Issue(
+                        "incomplete",
+                        barcode,
+                        f"у размера есть баркод с ошибкой в файле ({', '.join(broken)}), сумму не посчитать",
+                        chrt_id=chrt_id,
+                        amount=str(amount),
+                    )
                 )
-            )
+            continue
+        # Баркода размера нет в файле вовсе — считаем, что его остаток уже учтён в других
+        # (или равен 0): сумма по присутствующим может только занизить остаток, не завысить.
+        plan.items.append(StockItem(chrt_id, sum(amounts.values())))
     plan.items.sort(key=lambda i: i.chrt_id)
     return plan
 
