@@ -2,7 +2,7 @@
 
 import sqlite3
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from stock_sync.planner import Issue
@@ -107,12 +107,17 @@ class Store:
             )
             c.execute("DELETE FROM runs WHERE id <= ?", (run_id - KEEP_RUNS,))
 
-    def mark_interrupted(self) -> None:
-        """Проходы, оставшиеся в 'running' после падения процесса."""
+    def mark_interrupted(self, older_than_seconds: int = 600) -> None:
+        """Проходы, оставшиеся в 'running' после падения процесса.
+
+        Только старые: живой проход другого процесса (например, `once` рядом с `serve`) не трогаем.
+        """
+        cutoff = (datetime.now(UTC) - timedelta(seconds=older_than_seconds)).isoformat(timespec="seconds")
         with self._conn() as c:
             c.execute(
-                "UPDATE runs SET status='failed', message='процесс прерван', finished_at=? WHERE status='running'",
-                (now_iso(),),
+                "UPDATE runs SET status='failed', message='процесс прерван', finished_at=? "
+                "WHERE status='running' AND started_at < ?",
+                (now_iso(), cutoff),
             )
 
     def recent_runs(self, limit: int = 30) -> list[dict]:
@@ -132,7 +137,7 @@ class Store:
                 """SELECT * FROM run_issues WHERE run_id=?
                    ORDER BY CASE kind WHEN 'failed' THEN 0 WHEN 'rejected' THEN 1 WHEN 'overbooked' THEN 2
                                       WHEN 'incomplete' THEN 3 WHEN 'unknown_barcode' THEN 4 ELSE 5 END,
-                            line, barcode""",
+                            line IS NULL, line, barcode""",
                 (run_id,),
             ).fetchall()
             return [dict(r) for r in rows]

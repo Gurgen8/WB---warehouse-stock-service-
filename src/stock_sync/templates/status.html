@@ -15,8 +15,17 @@
   .cards { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px,1fr)); gap: 12px; }
   .card { border:1px solid var(--line); border-radius:8px; padding:12px; }
   .card b { display:block; font-size: 24px; font-variant-numeric: tabular-nums; }
-  table { border-collapse: collapse; width: 100%; } th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align: top; }
-  th { font-weight:600; background:#f6f8fa; } td.num { font-variant-numeric: tabular-nums; text-align:right; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align: top; overflow-wrap:anywhere; }
+  th { font-weight:600; background:#f6f8fa; white-space: nowrap; }
+  th.num, td.num { text-align:right; font-variant-numeric: tabular-nums; }
+  tr:hover td { background:#f6f8fa; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; white-space:nowrap; }
+  .k-failed, .k-overbooked { background:#ffebe9; color:var(--bad); }
+  .k-rejected, .k-incomplete, .k-conflict { background:#fff8c5; color:var(--warn); }
+  .k-unknown_barcode { background:#eaeef2; color:#424a53; }
+  .nowrap { white-space: nowrap; }
+  .filters a { margin-right: 4px; } .filters a.active { font-weight:700; text-decoration:none; color:#1f2328; }
   .st-ok{color:var(--ok)} .st-partial,.st-skipped{color:var(--warn)} .st-failed{color:var(--bad)}
   code { font-size: 12px; word-break: break-all; }
 </style>
@@ -25,7 +34,7 @@
 <h1>Синхронизация остатков → Wildberries</h1>
 <div class="muted">Склад WB {{ warehouse_id }} · файл <code>{{ stocks_file }}</code> · проход каждые {{ interval_seconds }} с · уведомления: <b>{{ notifications }}</b></div>
 
-{% set kinds = {"failed": "WB не принял", "rejected": "Ошибка в строке файла", "overbooked": "Заказов больше, чем на полке", "incomplete": "Размер не посчитан", "unknown_barcode": "Нет на WB"} %}
+{% set kinds = {"failed": "WB не принял", "rejected": "Ошибка в строке файла", "overbooked": "Заказов больше, чем на полке", "incomplete": "Размер не посчитан", "unknown_barcode": "Нет на WB", "conflict": "Противоречие"} %}
 {% set statuses = {"ok": "всё обновлено", "partial": "обновлено с замечаниями", "failed": "ошибка", "skipped": "пропущен", "running": "идёт"} %}
 
 {% if last_run %}
@@ -46,7 +55,7 @@
 
   <h2>Что не прошло ({{ issues|length }})</h2>
   {% if issues %}
-  <p>
+  <p class="filters">
     {% for kind, label in kinds.items() %}{% set n = issues|selectattr("kind", "equalto", kind)|list|length %}
       {% if n %}<a href="#" class="kind-filter" data-kind="{{ kind }}">{{ label }}: <b>{{ n }}</b></a> · {% endif %}
     {% endfor %}<a href="#" class="kind-filter" data-kind="">все</a>
@@ -54,10 +63,17 @@
   {% endif %}
   {% if issues %}
   <table>
-    <tr><th>Тип</th><th>Строка</th><th>Баркод</th><th>chrtId</th><th>Остаток</th><th>Причина</th></tr>
+    <colgroup><col style="width:200px"><col style="width:70px"><col style="width:150px"><col style="width:110px"><col style="width:80px"><col></colgroup>
+    <tr><th>Тип</th><th class="num">Строка</th><th>Баркод</th><th class="num">chrtId</th><th class="num">Остаток</th><th>Причина</th></tr>
     {% for i in issues %}
-    <tr data-kind="{{ i.kind }}"><td>{{ kinds.get(i.kind, i.kind) }}</td><td class="num">{{ i.line or "" }}</td><td><code>{{ i.barcode }}</code></td>
-        <td class="num">{{ i.chrt_id or "" }}</td><td class="num">{{ i.amount if i.amount is not none else "" }}</td><td>{{ i.reason }}</td></tr>
+    <tr data-kind="{{ i.kind }}">
+      <td><span class="badge k-{{ i.kind }}">{{ kinds.get(i.kind, i.kind) }}</span></td>
+      <td class="num">{{ i.line or "—" }}</td>
+      <td><code>{{ i.barcode }}</code></td>
+      <td class="num">{{ i.chrt_id or "—" }}</td>
+      <td class="num">{{ i.amount if i.amount not in (none, "") else "—" }}</td>
+      <td>{{ i.reason }}</td>
+    </tr>
     {% endfor %}
   </table>
   {% else %}<p class="muted">Всё прошло.</p>{% endif %}
@@ -67,11 +83,13 @@
 
 <h2>История</h2>
 <table>
-  <tr><th>#</th><th>Начат</th><th>Статус</th><th class="num">Строк</th><th class="num">Обновлено</th><th class="num">Ошибок WB</th><th class="num">Не отправлено</th><th>Сообщение</th></tr>
+  <colgroup><col style="width:56px"><col style="width:200px"><col style="width:215px"><col style="width:70px"><col style="width:95px"><col style="width:80px"><col style="width:95px"><col style="width:105px"><col></colgroup>
+  <tr><th class="num">#</th><th>Начат</th><th>Статус</th><th class="num">Строк</th><th class="num">Обновлено</th><th class="num">Вычтено</th><th class="num">Ошибок WB</th><th class="num">Не отправл.</th><th>Сообщение</th></tr>
   {% for r in recent_runs %}
-  <tr><td>{{ r.id }}</td><td class="ts" data-ts="{{ r.started_at }}">{{ r.started_at }}</td>
-      <td class="st-{{ r.status }}">{{ statuses.get(r.status, r.status) }}</td>
-      <td class="num">{{ r.file_rows }}</td><td class="num">{{ r.updated }}</td><td class="num">{{ r.failed }}</td><td class="num">{{ r.skipped }}</td>
+  <tr><td class="num">{{ r.id }}</td><td class="ts nowrap" data-ts="{{ r.started_at }}">{{ r.started_at }}</td>
+      <td class="nowrap st-{{ r.status }}">{{ statuses.get(r.status, r.status) }}</td>
+      <td class="num">{{ r.file_rows }}</td><td class="num">{{ r.updated }}</td><td class="num">{{ r.reserved or 0 }}</td>
+      <td class="num">{{ r.failed }}</td><td class="num">{{ r.skipped }}</td>
       <td>{{ r.message }}</td></tr>
   {% endfor %}
 </table>
@@ -91,6 +109,7 @@
   }
   // Фильтр таблицы «Что не прошло» по типу. Выбор живёт в адресе (#kind), чтобы пережить автообновление.
   function applyFilter(kind) {
+    document.querySelectorAll(".kind-filter").forEach(a => a.classList.toggle("active", a.dataset.kind === kind));
     document.querySelectorAll("tr[data-kind]").forEach(tr => { tr.style.display = !kind || tr.dataset.kind === kind ? "" : "none"; });
   }
   document.querySelectorAll(".kind-filter").forEach(a => a.addEventListener("click", e => {

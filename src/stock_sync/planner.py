@@ -26,7 +26,12 @@ class Plan:
     issues: list[Issue] = field(default_factory=list)
 
 
-def build_plan(stocks: dict[str, int], catalog: Catalog, rejected_barcodes: set[str] | None = None) -> Plan:
+def build_plan(
+    stocks: dict[str, int],
+    catalog: Catalog,
+    rejected_barcodes: set[str] | None = None,
+    lines: Mapping[str, int] | None = None,
+) -> Plan:
     """Остаток размера = сумма остатков всех его баркодов из выгрузки.
 
     Ответ заказчика (08.12): несколько баркодов одного размера — один и тот же товар,
@@ -35,13 +40,22 @@ def build_plan(stocks: dict[str, int], catalog: Catalog, rejected_barcodes: set[
     сумму не посчитать, и размер не отправляется.
     """
     rejected_barcodes = rejected_barcodes or set()
+    lines = lines or {}
     plan = Plan()
     by_chrt: dict[int, dict[str, int]] = {}
 
     for barcode, amount in stocks.items():
         chrt_id = catalog.barcode_to_chrt.get(barcode)
         if chrt_id is None:
-            plan.issues.append(Issue("unknown_barcode", barcode, "баркода нет в карточках WB", amount=str(amount)))
+            plan.issues.append(
+                Issue(
+                    "unknown_barcode",
+                    barcode,
+                    "баркода нет в карточках WB",
+                    amount=str(amount),
+                    line=lines.get(barcode),
+                )
+            )
             continue
         by_chrt.setdefault(chrt_id, {})[barcode] = amount
 
@@ -57,6 +71,7 @@ def build_plan(stocks: dict[str, int], catalog: Catalog, rejected_barcodes: set[
                         f"у размера есть баркод с ошибкой в файле ({', '.join(broken)}), сумму не посчитать",
                         chrt_id=chrt_id,
                         amount=str(amount),
+                        line=lines.get(barcode),
                     )
                 )
             continue

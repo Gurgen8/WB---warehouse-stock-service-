@@ -29,7 +29,6 @@ log = logging.getLogger("stock_sync")
 
 async def cmd_once(settings: Settings) -> int:
     store = Store(settings.db_path)
-    store.mark_interrupted()
     async with WbClient(settings) as client:
         result = await Syncer(settings, store, client).run_once()
     print(
@@ -71,7 +70,7 @@ async def cmd_check(settings: Settings) -> int:
         print(f"[!!] файла {settings.stocks_file} нет")
         return 1
     parsed = parse_stocks(settings.stocks_file.read_bytes())
-    plan = build_plan(parsed.stocks, catalog, {r.barcode for r in parsed.rejected})
+    plan = build_plan(parsed.stocks, catalog, {r.barcode for r in parsed.rejected}, parsed.lines)
     if settings.subtract_unshipped_orders:
         async with WbClient(settings) as client:
             reserved = await fetch_reserved(client, settings.wb_warehouse_id, settings.orders_lookback_days)

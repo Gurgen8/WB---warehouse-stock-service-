@@ -30,6 +30,8 @@ class ParsedStocks:
     # баркод -> остаток, только валидные и непротиворечивые строки
     stocks: dict[str, int] = field(default_factory=dict)
     rejected: list[RejectedRow] = field(default_factory=list)
+    # баркод -> номер строки в файле (первое вхождение), чтобы показывать проблемы со ссылкой на строку
+    lines: dict[str, int] = field(default_factory=dict)
     total_rows: int = 0
 
     @property
@@ -93,6 +95,7 @@ def parse_stocks(raw: bytes) -> ParsedStocks:
             # Точный дубль (тот же остаток) безвреден: берём одно значение.
         else:
             seen[barcode] = (line_no, amount)
+            result.lines[barcode] = line_no
             result.stocks[barcode] = amount
 
     return result

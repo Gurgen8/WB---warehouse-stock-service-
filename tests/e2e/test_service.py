@@ -47,6 +47,7 @@ async def test_full_pass_and_status_page(settings, fake_wb, syncer):
     html = page(settings, syncer).get("/").text
     assert "Последний проход" in html and "444" in html
     assert "Ошибка в строке файла: <b>1</b>" in html
+    assert {i["barcode"]: i["line"] for i in api["issues"]} == {"222": 3, "444": 5}  # строка файла у каждой проблемы
 
 
 async def test_clean_pass_is_ok(settings, fake_wb, syncer):

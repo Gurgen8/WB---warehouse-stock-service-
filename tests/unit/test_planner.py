@@ -92,3 +92,15 @@ def test_store_migrates_old_database(tmp_path):
     store.finish_run(run_id, RunResult(status="ok", reserved=7))
     assert store.last_finished_run()["reserved"] == 7
     assert store.recent_runs()[-1]["reserved"] == 0  # старая запись получила значение по умолчанию
+
+
+def test_mark_interrupted_leaves_live_runs_of_other_process(tmp_path):
+    # Найдено на скриншоте: `once` рядом с `serve` помечал живой проход сервера «процесс прерван»
+    from stock_sync.storage import Store
+
+    store = Store(tmp_path / "db.sqlite3")
+    live = store.start_run()
+    store.mark_interrupted()
+    assert store.recent_runs()[0]["id"] == live and store.recent_runs()[0]["status"] == "running"
+    store.mark_interrupted(older_than_seconds=-1)  # «зависший» давно
+    assert store.recent_runs()[0]["status"] == "failed"

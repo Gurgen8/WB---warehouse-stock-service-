@@ -160,7 +160,7 @@ async def _run(settings: Settings, client: WbClient, catalog_cache: CatalogCache
 
     result.file_rows = parsed.total_rows
     catalog = await catalog_cache.get(client)
-    plan = build_plan(parsed.stocks, catalog, {r.barcode for r in parsed.rejected})
+    plan = build_plan(parsed.stocks, catalog, {r.barcode for r in parsed.rejected}, parsed.lines)
     if settings.subtract_unshipped_orders:
         # Не получилось узнать заказы — проход падает, а не отправляет остаток с полки:
         # иначе вернём в продажу уже проданное. Устаревший остаток на WB безопаснее.
