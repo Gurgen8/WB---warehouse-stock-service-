@@ -35,7 +35,7 @@ def test_empty_file_is_empty(raw: bytes):
 
 
 def test_wrong_header_is_error_not_empty():
-    # Иначе смена формата выгрузки обнулила бы весь магазин при MISSING_FILE_POLICY=zero_all
+    # Смена формата выгрузки — проблема с файлом (тревога), а не «пустой файл»
     with pytest.raises(StocksFileError):
         parse_stocks(csv("123;5", header="barcode,qty"))
 

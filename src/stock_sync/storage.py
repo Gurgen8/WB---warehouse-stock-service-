@@ -49,6 +49,8 @@ class RunResult:
     failed: int = 0
     skipped: int = 0
     issues: list[Issue] = field(default_factory=list)
+    # Текст проблемы с файлом выгрузки (нет / пустой / неверный формат), иначе None
+    file_problem: str | None = None
 
 
 class Store:

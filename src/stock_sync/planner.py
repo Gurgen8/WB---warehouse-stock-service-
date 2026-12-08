@@ -64,7 +64,3 @@ def build_plan(stocks: dict[str, int], catalog: Catalog, rejected_barcodes: set[
         plan.items.append(StockItem(chrt_id, sum(amounts.values())))
     plan.items.sort(key=lambda i: i.chrt_id)
     return plan
-
-
-def zero_all_plan(catalog: Catalog) -> Plan:
-    return Plan(items=[StockItem(chrt_id, 0) for chrt_id in sorted(catalog.chrt_to_barcodes)])

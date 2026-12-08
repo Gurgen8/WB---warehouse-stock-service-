@@ -6,9 +6,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 from stock_sync.catalog import Catalog, CatalogCache
-from stock_sync.config import MissingFilePolicy, Settings
-from stock_sync.csv_parser import parse_stocks
-from stock_sync.planner import Issue, Plan, build_plan, zero_all_plan
+from stock_sync.config import Settings
+from stock_sync.csv_parser import StocksFileError, parse_stocks
+from stock_sync.planner import Issue, Plan, build_plan
 from stock_sync.storage import RunResult, Store
 from stock_sync.wb_client import StockItem, WbClient, WbRequestError, WbUnavailableError
 
@@ -137,23 +137,30 @@ async def _run(settings: Settings, client: WbClient, catalog_cache: CatalogCache
         result.status, result.message = "skipped", f"Выгрузка ещё пишется ({e}), ждём следующего прохода"
         return
 
-    parsed = parse_stocks(raw) if raw is not None else None
-    if parsed is None or parsed.is_empty:
-        what = "файл не найден" if raw is None else "файл пустой"
-        if settings.missing_file_policy is MissingFilePolicy.SKIP:
-            result.status = "failed"
-            result.message = f"{path}: {what}. Остатки на WB НЕ менялись (MISSING_FILE_POLICY=skip)"
-            return
-        catalog = await catalog_cache.get(client)
-        plan = zero_all_plan(catalog)
-        result.message = f"{path}: {what}. Обнуляем все {len(plan.items)} размеров (MISSING_FILE_POLICY=zero_all)"
+    # Нет файла, пустой или неизвестный формат — на WB ничего не трогаем и сразу сообщаем
+    # (ответ заказчика 08.12: не обнулять).
+    try:
+        parsed = parse_stocks(raw) if raw is not None else None
+    except StocksFileError as e:
+        problem = f"{path}: неверный формат выгрузки ({e})"
     else:
-        result.file_rows = parsed.total_rows
-        catalog = await catalog_cache.get(client)
-        plan = build_plan(parsed.stocks, catalog, {r.barcode for r in parsed.rejected})
-        plan.issues[:0] = [
-            Issue("rejected", r.barcode, r.reason, amount=r.raw_amount, line=r.line) for r in parsed.rejected
-        ]
+        problem = None
+        if parsed is None:
+            problem = f"{path}: файл не найден"
+        elif parsed.is_empty:
+            problem = f"{path}: файл пустой"
+    if problem or parsed is None:
+        result.status = "failed"
+        result.file_problem = problem
+        result.message = f"{problem}. Остатки на WB НЕ менялись"
+        return
+
+    result.file_rows = parsed.total_rows
+    catalog = await catalog_cache.get(client)
+    plan = build_plan(parsed.stocks, catalog, {r.barcode for r in parsed.rejected})
+    plan.issues[:0] = [
+        Issue("rejected", r.barcode, r.reason, amount=r.raw_amount, line=r.line) for r in parsed.rejected
+    ]
 
     await _send(settings, client, catalog, plan, result)
 

@@ -3,15 +3,27 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from stock_sync.config import MissingFilePolicy
 from stock_sync.service import Syncer, create_app
 from stock_sync.storage import Store
 from tests.conftest import write_csv
 
 
+class FakeNotifier:
+    def __init__(self):
+        self.sent: list[str] = []
+
+    async def send(self, text: str) -> None:
+        self.sent.append(text)
+
+
 @pytest.fixture
-def syncer(settings, client):
-    return Syncer(settings, Store(settings.db_path), client)
+def notifier():
+    return FakeNotifier()
+
+
+@pytest.fixture
+def syncer(settings, client, notifier):
+    return Syncer(settings, Store(settings.db_path), client, notifier)
 
 
 def page(settings, syncer) -> TestClient:
@@ -43,33 +55,37 @@ async def test_clean_pass_is_ok(settings, fake_wb, syncer):
     assert (await syncer.run_once()).status == "ok"
 
 
-async def test_missing_file_default_does_not_touch_wb(settings, fake_wb, syncer):
+@pytest.mark.parametrize(
+    ("rows", "header", "problem"),
+    [
+        (None, None, "файл не найден"),
+        ([], "баркод;остаток", "файл пустой"),
+        ([("111", "5")], "sku,qty", "неверный формат"),
+    ],
+)
+async def test_file_problem_never_touches_wb_and_alerts(settings, fake_wb, syncer, notifier, rows, header, problem):
+    # Ответ заказчика: нет файла или пустой — ничего не трогать на WB и сразу сказать
     fake_wb.sizes = {1: ["111"]}
     fake_wb.stocks = {1: 50}
+    if rows is not None:
+        write_csv(settings.stocks_file, rows, header=header)
     result = await syncer.run_once()
     assert result.status == "failed"
-    assert "НЕ менялись" in result.message
-    assert fake_wb.put_calls() == []
+    assert problem in result.message and "НЕ менялись" in result.message
+    assert fake_wb.requests == []  # к WB даже не обращались
     assert fake_wb.stocks == {1: 50}
+    assert len(notifier.sent) == 1 and problem in notifier.sent[0]
 
 
-async def test_empty_file_zero_all_policy(settings, fake_wb, syncer):
-    settings.missing_file_policy = MissingFilePolicy.ZERO_ALL
-    fake_wb.sizes = {1: ["111"], 2: ["222", "223"]}
-    fake_wb.stocks = {1: 50, 2: 7}
-    write_csv(settings.stocks_file, [])
-    result = await syncer.run_once()
-    assert result.status == "ok"
-    assert fake_wb.stocks == {1: 0, 2: 0}
-
-
-async def test_bad_header_never_zeroes(settings, fake_wb, syncer):
-    settings.missing_file_policy = MissingFilePolicy.ZERO_ALL
+async def test_alert_not_repeated_every_minute_and_recovery_announced(settings, fake_wb, syncer, notifier):
     fake_wb.sizes = {1: ["111"]}
-    write_csv(settings.stocks_file, [("111", "5")], header="sku,qty")
-    result = await syncer.run_once()
-    assert result.status == "failed"
-    assert fake_wb.put_calls() == []
+    await syncer.run_once()
+    await syncer.run_once()
+    assert len(notifier.sent) == 1  # второй проход через минуту — без повтора
+    write_csv(settings.stocks_file, [("111", "5")])
+    await syncer.run_once()
+    assert len(notifier.sent) == 2 and "снова в порядке" in notifier.sent[1]
+    assert fake_wb.stocks == {1: 5}
 
 
 async def test_wrong_token_fails_pass_with_hint(settings, fake_wb, syncer):

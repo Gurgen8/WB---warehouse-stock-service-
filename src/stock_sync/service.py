@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from stock_sync.alerts import FileAlerts, Notifier, make_notifier
 from stock_sync.catalog import CatalogCache
 from stock_sync.config import Settings
 from stock_sync.storage import RunResult, Store
@@ -24,16 +25,22 @@ templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 class Syncer:
     """Держит клиент WB и кеш каталога между проходами. Проходы никогда не пересекаются."""
 
-    def __init__(self, settings: Settings, store: Store, client: WbClient | None = None):
+    def __init__(
+        self, settings: Settings, store: Store, client: WbClient | None = None, notifier: Notifier | None = None
+    ):
         self.settings = settings
         self.store = store
         self.client = client or WbClient(settings)
         self.catalog_cache = CatalogCache(settings.catalog_ttl_seconds)
+        self.alerts = FileAlerts(notifier or make_notifier(settings), settings.alert_repeat_minutes * 60)
         self._lock = asyncio.Lock()
 
     async def run_once(self) -> RunResult:
         async with self._lock:
-            return await run_pass(self.settings, self.client, self.catalog_cache, self.store)
+            result = await run_pass(self.settings, self.client, self.catalog_cache, self.store)
+            if result.status != "skipped":  # «файл ещё пишется» — не повод ни тревожить, ни отбоя давать
+                await self.alerts.update(result.file_problem)
+            return result
 
     async def run_forever(self) -> None:
         interval = self.settings.sync_interval_seconds
@@ -69,7 +76,7 @@ def create_app(settings: Settings, syncer: Syncer | None = None, *, schedule: bo
         return {
             "warehouse_id": settings.wb_warehouse_id,
             "stocks_file": str(settings.stocks_file),
-            "missing_file_policy": settings.missing_file_policy.value,
+            "notifications": "Telegram" if settings.telegram_bot_token and settings.telegram_chat_id else "только лог",
             "interval_seconds": settings.sync_interval_seconds,
             "last_run": last,
             "issues": store.issues(last["id"]) if last else [],

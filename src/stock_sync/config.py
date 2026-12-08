@@ -1,17 +1,9 @@
 """Настройки сервиса. Всё задаётся переменными окружения или файлом .env."""
 
-from enum import StrEnum
 from pathlib import Path
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
-class MissingFilePolicy(StrEnum):
-    # Ничего не отправлять на WB, показать тревогу на странице статуса.
-    SKIP = "skip"
-    # Обнулить остатки по всем товарам каталога (буквально по ТЗ).
-    ZERO_ALL = "zero_all"
 
 
 class Settings(BaseSettings):
@@ -33,7 +25,10 @@ class Settings(BaseSettings):
 
     # --- Поведение ---
     sync_interval_seconds: int = 60
-    missing_file_policy: MissingFilePolicy = MissingFilePolicy.SKIP
+    # Нет/пустой файл: на WB ничего не трогаем (ответ заказчика 08.12), а сразу уведомляем.
+    telegram_bot_token: SecretStr | None = None
+    telegram_chat_id: str | None = None
+    alert_repeat_minutes: int = Field(default=60, ge=1)
     # Пачка для PUT остатков. WB принимает до 1000 позиций за запрос.
     batch_size: int = Field(default=1000, ge=1, le=1000)
     # Повторы только для временных ошибок (429, 5xx, сеть).
